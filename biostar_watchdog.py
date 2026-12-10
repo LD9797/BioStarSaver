@@ -7,8 +7,8 @@ This watchdog must stay running and needs sufficient privileges to attach.
 import csv
 import logging
 import subprocess
-import time
 import threading
+import time
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -20,6 +20,7 @@ LOG_FILE_PATH = Path(__file__).resolve().with_name("biostar_watchdog.log")
 LOG_MAX_BYTES = 5 * 1024 * 1024
 LOG_BACKUP_COUNT = 3
 CHECK_INTERVAL_SECONDS = 5
+PROCESS_DIAGNOSTIC_INTERVAL_SECONDS = 60
 RETRY_DELAY_SECONDS = 10
 
 LOGGER = logging.getLogger("biostar_watchdog")
@@ -55,17 +56,26 @@ def log(message):
 
 
 def find_server_pid():
-    """Find the current server by name; PID can change after a restart."""
+    """Return the server PID and the processes reported by tasklist."""
     result = subprocess.run(
-        ["tasklist", "/FI", f"IMAGENAME eq {PROCESS_NAME}", "/FO", "CSV", "/NH"],
+        ["tasklist", "/FO", "CSV", "/NH"],
         capture_output=True,
         text=True,
         check=True,
     )
+    processes = []
     for row in csv.reader(result.stdout.splitlines()):
-        if len(row) >= 2 and row[0].lower() == PROCESS_NAME.lower():
-            return int(row[1])
-    return None
+        if len(row) >= 2 and row[1].isdigit():
+            processes.append((row[0], row[1]))
+    pid = next(
+        (
+            int(process_pid)
+            for name, process_pid in processes
+            if name.lower() == PROCESS_NAME.lower()
+        ),
+        None,
+    )
+    return pid, processes
 
 
 def release(session):
@@ -114,12 +124,32 @@ def main():
     session = None
     script = None  # Keep the injected script object alive.
     detached = None
+    last_process_diagnostic = None
     log(f"Watching {PROCESS_NAME} every {CHECK_INTERVAL_SECONDS}s")
 
     try:
         while True:
             try:
-                pid = find_server_pid()
+                pid, processes = find_server_pid()
+                now = time.monotonic()
+                if (
+                    pid is None
+                    and (
+                        last_process_diagnostic is None
+                        or now - last_process_diagnostic
+                        >= PROCESS_DIAGNOSTIC_INTERVAL_SECONDS
+                    )
+                ):
+                    available = ", ".join(
+                        f"{name} (PID {process_pid})"
+                        for name, process_pid in processes
+                    )
+                    log(
+                        f"{PROCESS_NAME} not found. tasklist reports: "
+                        f"{available or 'no process entries'}"
+                    )
+                    last_process_diagnostic = now
+
                 needs_attach = (
                     pid is not None
                     and (pid != active_pid or (detached is not None and detached.is_set()))
