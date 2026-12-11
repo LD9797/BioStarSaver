@@ -20,7 +20,7 @@ LOG_FILE_PATH = Path(__file__).resolve().with_name("biostar_watchdog.log")
 LOG_MAX_BYTES = 5 * 1024 * 1024
 LOG_BACKUP_COUNT = 3
 CHECK_INTERVAL_SECONDS = 5
-PROCESS_DIAGNOSTIC_INTERVAL_SECONDS = 60
+PROCESS_DIAGNOSTIC_INTERVAL_SECONDS = 5
 RETRY_DELAY_SECONDS = 10
 
 LOGGER = logging.getLogger("biostar_watchdog")
